@@ -2,6 +2,9 @@
 
 Pakistan EarthWatch is a web-based hydrological and satellite observation dashboard focused on Pakistan's river basins, reservoirs, and weather telemetry. It runs entirely in the browser: no backend, no build step, and no API keys.
 
+**Live demo: https://rafay-os.github.io/Pakistan-EarthWatch/**
+
+
 > <img width="1344" height="756" alt="image_a109155f-6530-4530-9dce-138abdc93248" src="https://github.com/user-attachments/assets/81c800ad-74cc-43ef-98da-4ef34848fc83" />
 
 
@@ -11,7 +14,7 @@ https://github.com/user-attachments/assets/781f163d-5d3d-4cf7-ab96-be36bd847f5d
 **This is an educational and informational project, **not a flood warning system**. River discharge values are model estimates from GloFAS, not gauge readings, and satellite data is delayed by a few days. For official alerts, follow [PMD](https://www.pmd.gov.pk/), [FFD Lahore](https://ffd.pmd.gov.pk/) and [NDMA](https://www.ndma.gov.pk/).**
 
 
-**Live demo: https://rafay-os.github.io/Pakistan-EarthWatch/**
+
 
 
 ## Contents
