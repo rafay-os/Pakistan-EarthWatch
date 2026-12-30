@@ -7,7 +7,6 @@ Pakistan EarthWatch is a web-based hydrological and satellite observation dashbo
 
 https://github.com/user-attachments/assets/781f163d-5d3d-4cf7-ab96-be36bd847f5d
 
-![Pakistan EarthWatch dashboard](Media/Screenshot.jpg)
 
 ##  This is an educational and informational project, **not a flood warning system**. River discharge values are model estimates from GloFAS, not gauge readings, and satellite data is delayed by a few days. For official alerts, follow [PMD](https://www.pmd.gov.pk/), [FFD Lahore](https://ffd.pmd.gov.pk/) and [NDMA](https://www.ndma.gov.pk/).
 
