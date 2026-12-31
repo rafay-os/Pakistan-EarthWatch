@@ -515,3 +515,48 @@ header {
   .bottom-grid { padding: 10px; }
   .chart-header { flex-wrap: wrap; gap: 2px 8px; }
 }
+
+/* GitHub contributors panel */
+.header-meta { align-items: center; }
+.gh-wrap { position: relative; }
+.gh-button {
+  display: flex;
+  padding: 5px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  cursor: pointer;
+}
+.gh-button:hover { border-color: var(--cyan); }
+.gh-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 2000;
+  width: 240px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+}
+#gh-list { max-height: 260px; overflow-y: auto; }
+.gh-person {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px;
+  border-radius: 6px;
+  color: var(--text);
+  text-decoration: none;
+}
+.gh-person:hover { background: var(--card); }
+.gh-person img { width: 28px; height: 28px; border-radius: 50%; }
+.gh-person small { margin-left: auto; color: var(--muted); }
+.gh-note { padding: 6px; }
+.gh-repo { display: block; margin-top: 8px; color: #818cf8; }
+
+@media (max-width: 640px) {
+  .gh-panel { right: auto; left: 0; }
+}
