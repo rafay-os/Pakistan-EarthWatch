@@ -1,4 +1,3 @@
-
 const obsD = new Date();
 obsD.setDate(obsD.getDate() - 2);
 const nasaDate = `${obsD.getFullYear()}-${String(obsD.getMonth() + 1).padStart(2, '0')}-${String(obsD.getDate()).padStart(2, '0')}`;
@@ -46,6 +45,40 @@ function toggleHeatflow(visible) {
   else map.removeLayer(heatLayer);
 }
 
+// The flood model uses ~5 km grid cells, so a dam's own coordinates can land
+// beside the river. For dams we check the nearby cells and keep the largest flow.
+const flowCache = new Map();
+
+async function fetchRiverFlow(lat, lon) {
+  const isDam = dams.some(d => Math.abs(d.lat - lat) < 0.001 && Math.abs(d.lon - lon) < 0.001);
+  const key = `${lat.toFixed(4)},${lon.toFixed(4)}`;
+  if (flowCache.has(key)) return flowCache.get(key);
+
+  const offsets = isDam ? [-0.1, -0.05, 0, 0.05, 0.1] : [0];
+  const lats = [];
+  const lons = [];
+  offsets.forEach(dy => offsets.forEach(dx => {
+    lats.push((lat + dy).toFixed(4));
+    lons.push((lon + dx).toFixed(4));
+  }));
+
+  const request = fetch(`https://flood-api.open-meteo.com/v1/flood?latitude=${lats.join(',')}&longitude=${lons.join(',')}&daily=river_discharge&past_days=3&forecast_days=1`)
+    .then(res => {
+      if (!res.ok) throw new Error(`Flood API ${res.status}`);
+      return res.json();
+    })
+    .then(data => {
+      const latest = [].concat(data)
+        .map(item => ((item.daily && item.daily.river_discharge) || []).filter(v => v !== null).pop())
+        .filter(v => v !== undefined);
+      return latest.length ? Math.max(...latest) : null;
+    });
+
+  flowCache.set(key, request);
+  request.catch(() => flowCache.delete(key));
+  return request;
+}
+
 async function buildFloodHeatflow() {
   const basinPoints = [
     { lat: 35.2, lon: 74.6 },      // Upper Indus
@@ -62,13 +95,8 @@ async function buildFloodHeatflow() {
 
   for (const pt of basinPoints) {
     try {
-      const res = await fetch(`https://flood-api.open-meteo.com/v1/flood?latitude=${pt.lat}&longitude=${pt.lon}&daily=river_discharge&past_days=2&forecast_days=1`);
-      const data = await res.json();
-      const series = (data.daily && data.daily.river_discharge) || [];
-      const flow = series.filter(v => v !== null).pop() || 0;
-
-      const intensity = Math.min(1, Math.max(0.15, flow / 2500));
-      heatPoints.push([pt.lat, pt.lon, intensity]);
+      const flow = (await fetchRiverFlow(pt.lat, pt.lon)) || 0;
+      heatPoints.push([pt.lat, pt.lon, Math.min(1, Math.max(0.15, flow / 2500))]);
     } catch {
       heatPoints.push([pt.lat, pt.lon, 0.15]);
     }
@@ -148,7 +176,18 @@ cities.forEach(c => {
 // Custom Location Bookmarks (Saved in localStorage)
 let activePoint = { name: 'Tarbela Dam', lat: 34.0886, lon: 72.6975 };
 let latestExportBundle = null;
-let savedBookmarks = JSON.parse(localStorage.getItem('pk_earthwatch_bookmarks') || '[]');
+let savedBookmarks = [];
+try {
+  savedBookmarks = JSON.parse(localStorage.getItem('pk_earthwatch_bookmarks')) || [];
+} catch {}
+
+// Wraps text in an element so Leaflet and the page never read it as HTML.
+function textEl(tag, text, className) {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  if (className) el.className = className;
+  return el;
+}
 
 function renderBookmarks() {
   pinLayerGroup.clearLayers();
@@ -167,15 +206,21 @@ function renderBookmarks() {
       fillColor: '#a855f7',
       fillOpacity: 0.92
     }).addTo(pinLayerGroup);
-    marker.bindPopup(`<b>${bm.name}</b><br>${bm.lat.toFixed(3)}°N, ${bm.lon.toFixed(3)}°E`);
+    const popup = document.createElement('div');
+    popup.append(textEl('b', bm.name), document.createElement('br'), `${bm.lat.toFixed(3)}°N, ${bm.lon.toFixed(3)}°E`);
+    marker.bindPopup(popup);
     marker.on('click', () => loadStationTelemetry(bm.name, bm.lat, bm.lon));
 
     const row = document.createElement('div');
     row.className = 'bookmark-entry';
-    row.innerHTML = `
-      <button class="bookmark-select" type="button" onclick="openBookmark(${idx})">${bm.name}</button>
-      <button class="bookmark-remove" type="button" title="Delete pin" onclick="deleteBookmark(${idx})">×</button>
-    `;
+    const select = textEl('button', bm.name, 'bookmark-select');
+    select.type = 'button';
+    select.addEventListener('click', () => openBookmark(idx));
+    const remove = textEl('button', '×', 'bookmark-remove');
+    remove.type = 'button';
+    remove.title = 'Delete pin';
+    remove.addEventListener('click', () => deleteBookmark(idx));
+    row.append(select, remove);
     box.appendChild(row);
   });
 }
@@ -238,7 +283,7 @@ function exportData(format) {
   const csvLines = [
     ['station', 'latitude', 'longitude', 'date', 'temp_2m_c', 'precip_mm'],
     ...latestExportBundle.days.map(d => [
-      `"${latestExportBundle.station}"`,
+      `"${latestExportBundle.station.replace(/"/g, '""')}"`,
       latestExportBundle.latitude,
       latestExportBundle.longitude,
       d.date,
@@ -309,7 +354,8 @@ const miniBarChart = new Chart(document.getElementById('miniBarChart'), {
 
 // 6. Load Real NASA POWER + GloFAS River Discharge for Selected Station
 async function loadStationTelemetry(name, lat, lon) {
-  activePoint = { name, lat, lon };
+  const point = { name, lat, lon };
+  activePoint = point;
   document.getElementById('hdr-station').innerText = name;
   document.getElementById('trend-label').innerText = name;
   document.getElementById('map-banner').innerText = `Syncing NASA POWER & GloFAS River Discharge for ${name}...`;
@@ -321,6 +367,7 @@ async function loadStationTelemetry(name, lat, lon) {
   try {
     const pRes = await fetch(`https://power.larc.nasa.gov/api/temporal/daily/point?parameters=T2M,PRECTOTCORR,ALLSKY_SFC_SW_DWN&community=RE&longitude=${lon.toFixed(4)}&latitude=${lat.toFixed(4)}&start=${fmt(startD)}&end=${fmt(endD)}&format=JSON`);
     const pJson = await pRes.json();
+    if (activePoint !== point) return;
     const params = pJson.properties.parameter;
 
     const dates = Object.keys(params.T2M).filter(k => params.T2M[k] !== -999);
@@ -347,6 +394,100 @@ async function loadStationTelemetry(name, lat, lon) {
         precip_mm: rains[i]
       }))
     };
+
+    trendChart.data.labels = dates.map(d => `${d.slice(4, 6)}/${d.slice(6, 8)}`);
+    trendChart.data.datasets[0].data = temps;
+    trendChart.data.datasets[1].data = rains;
+    trendChart.update();
+
+    const latestFlow = await fetchRiverFlow(lat, lon);
+    if (activePoint !== point) return;
+    document.getElementById('kpi-river').innerText = latestFlow !== null ? `${latestFlow.toFixed(1)} m³/s` : 'N/A (Land)';
+    document.getElementById('map-banner').innerText = `${name} (${lat.toFixed(2)}°N, ${lon.toFixed(2)}°E) — NASA Satellite Data Active`;
+  } catch (e) {
+    if (activePoint !== point) return;
+    document.getElementById('map-banner').innerText = `Error syncing telemetry for ${name}`;
+  }
+}
+
+// 7. Load Real River Discharge for All 4 Major Dams
+async function loadAllDamsFlow() {
+  const flowVals = [];
+  for (const d of dams) {
+    const el = document.getElementById(`st-${d.id}`);
+    try {
+      const val = await fetchRiverFlow(d.lat, d.lon);
+      if (val === null) throw new Error('No data');
+      flowVals.push(val);
+      el.innerText = `${val.toFixed(0)} m³/s`;
+      if (val > 3000) el.className = 'pill-warn';
+    } catch {
+      flowVals.push(null);
+      el.innerText = 'N/A';
+    }
+  }
+  miniBarChart.data.datasets[0].data = flowVals;
+  miniBarChart.update();
+}
+
+// 8. Load Live Temperatures for All 8 Pakistan Cities
+async function loadCityComparison() {
+  const lats = cities.map(c => c.lat).join(',');
+  const lons = cities.map(c => c.lon).join(',');
+  try {
+    const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&current=temperature_2m`);
+    const arr = await res.json();
+    const temps = arr.map(item => item.current.temperature_2m);
+    cityChart.data.datasets[0].data = temps;
+    cityChart.update();
+  } catch {}
+}
+
+// 9. NASA EONET Regional Events Log
+const eonetLog = document.getElementById('eonet-log');
+
+fetch('https://eonet.gsfc.nasa.gov/api/v3/events?limit=150&status=open')
+  .then(r => {
+    if (!r.ok) throw new Error(`EONET ${r.status}`);
+    return r.json();
+  })
+  .then(data => {
+    const rows = [];
+    (data.events || []).forEach(ev => {
+      // The last entry is the most recent position of a moving event.
+      const geo = ev.geometry && ev.geometry[ev.geometry.length - 1];
+      if (!geo || !Array.isArray(geo.coordinates)) return;
+      const [lon, lat] = geo.coordinates;
+      if (lat < 20 || lat > 40 || lon < 58 || lon > 80) return;
+
+      const row = textEl('div', '• ');
+      const type = textEl('strong', `${ev.categories[0].title}: `);
+      type.style.color = '#ef4444';
+      row.append(type, ev.title);
+      rows.push(row);
+      L.circleMarker([lat, lon], { radius: 8, color: '#ef4444', fillColor: '#ef4444', fillOpacity: 0.8 }).addTo(map).bindPopup(textEl('span', ev.title));
+    });
+
+    document.getElementById('hdr-eonet').innerText = rows.length;
+    if (rows.length) eonetLog.replaceChildren(...rows);
+    else eonetLog.textContent = 'NASA EONET lists no open events in this region. This does not check river levels; see PMD and NDMA for official alerts.';
+  })
+  .catch(() => {
+    document.getElementById('hdr-eonet').innerText = '--';
+    eonetLog.textContent = "Couldn't load the NASA EONET feed. Please reload to try again.";
+  });
+
+// Map arbitrary click
+map.on('click', e => loadStationTelemetry(`Point (${e.latlng.lat.toFixed(2)}, ${e.latlng.lng.toFixed(2)})`, e.latlng.lat, e.latlng.lng));
+
+// Initial Boot
+renderBookmarks();
+loadStationTelemetry('Tarbela Dam', 34.0886, 72.6975);
+loadAllDamsFlow();
+loadCityComparison();
+buildFloodHeatflow();
+
+
 // GitHub contributors panel: names and avatars come from the GitHub API.
 (() => {
   const REPO = 'rafay-os/Pakistan-EarthWatch';
@@ -422,85 +563,3 @@ async function loadStationTelemetry(name, lat, lon) {
     if (e.key === 'Escape') setOpen(false);
   });
 })();
-
-    trendChart.data.labels = dates.map(d => `${d.slice(4, 6)}/${d.slice(6, 8)}`);
-    trendChart.data.datasets[0].data = temps;
-    trendChart.data.datasets[1].data = rains;
-    trendChart.update();
-
-    const fRes = await fetch(`https://flood-api.open-meteo.com/v1/flood?latitude=${lat}&longitude=${lon}&daily=river_discharge&past_days=3&forecast_days=1`);
-    const fJson = await fRes.json();
-    const flows = (fJson.daily && fJson.daily.river_discharge) || [];
-    const latestFlow = flows.filter(v => v !== null).pop();
-    document.getElementById('kpi-river').innerText = latestFlow !== undefined ? `${latestFlow.toFixed(1)} m³/s` : 'N/A (Land)';
-    document.getElementById('map-banner').innerText = `${name} (${lat.toFixed(2)}°N, ${lon.toFixed(2)}°E) — NASA Satellite Data Active`;
-  } catch (e) {
-    document.getElementById('map-banner').innerText = `Error syncing telemetry for ${name}`;
-  }
-}
-
-// 7. Load Real River Discharge for All 4 Major Dams
-async function loadAllDamsFlow() {
-  const flowVals = [];
-  for (const d of dams) {
-    try {
-      const r = await fetch(`https://flood-api.open-meteo.com/v1/flood?latitude=${d.lat}&longitude=${d.lon}&daily=river_discharge&past_days=2&forecast_days=1`);
-      const j = await r.json();
-      const arr = (j.daily && j.daily.river_discharge) || [];
-      const val = arr.filter(v => v !== null).pop() || 0;
-      flowVals.push(val);
-      const el = document.getElementById(`st-${d.id}`);
-      el.innerText = `${val.toFixed(0)} m³/s`;
-      if (val > 3000) el.className = 'pill-warn';
-    } catch {
-      flowVals.push(0);
-    }
-  }
-  miniBarChart.data.datasets[0].data = flowVals;
-  miniBarChart.update();
-}
-
-// 8. Load Live Temperatures for All 8 Pakistan Cities
-async function loadCityComparison() {
-  const lats = cities.map(c => c.lat).join(',');
-  const lons = cities.map(c => c.lon).join(',');
-  try {
-    const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&current=temperature_2m`);
-    const arr = await res.json();
-    const temps = arr.map(item => item.current.temperature_2m);
-    cityChart.data.datasets[0].data = temps;
-    cityChart.update();
-  } catch {}
-}
-
-// 9. NASA EONET Regional Events Log
-fetch('https://eonet.gsfc.nasa.gov/api/v3/events?limit=150&status=open')
-  .then(r => r.json())
-  .then(data => {
-    const logEl = document.getElementById('eonet-log');
-    let html = '';
-    let count = 0;
-    (data.events || []).forEach(ev => {
-      const geo = ev.geometry && ev.geometry[0];
-      if (geo && Array.isArray(geo.coordinates)) {
-        const [lon, lat] = geo.coordinates;
-        if (lat >= 20 && lat <= 40 && lon >= 58 && lon <= 80) {
-          count++;
-          html += `<div>• <strong style="color:#ef4444;">${ev.categories[0].title}:</strong> ${ev.title}</div>`;
-          L.circleMarker([lat, lon], { radius: 8, color: '#ef4444', fillColor: '#ef4444', fillOpacity: 0.8 }).addTo(map).bindPopup(ev.title);
-        }
-      }
-    });
-    document.getElementById('hdr-eonet').innerText = count;
-    logEl.innerHTML = count > 0 ? html : 'No active severe anomalies detected by NASA EONET in Pakistan region today. All monitored river basins within normal winter baseline.';
-  });
-
-// Map arbitrary click
-map.on('click', e => loadStationTelemetry(`Point (${e.latlng.lat.toFixed(2)}, ${e.latlng.lng.toFixed(2)})`, e.latlng.lat, e.latlng.lng));
-
-// Initial Boot
-renderBookmarks();
-loadStationTelemetry('Tarbela Dam', 34.0886, 72.6975);
-loadAllDamsFlow();
-loadCityComparison();
-buildFloodHeatflow();
