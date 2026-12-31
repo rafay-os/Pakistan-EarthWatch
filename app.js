@@ -347,6 +347,81 @@ async function loadStationTelemetry(name, lat, lon) {
         precip_mm: rains[i]
       }))
     };
+// GitHub contributors panel: names and avatars come from the GitHub API.
+(() => {
+  const REPO = 'rafay-os/Pakistan-EarthWatch';
+  const CACHE_KEY = 'pk_earthwatch_contributors';
+  const OWNER = [{ login: 'rafay-os', avatar_url: 'https://github.com/rafay-os.png', html_url: 'https://github.com/rafay-os' }];
+
+  const button = document.getElementById('gh-button');
+  const panel = document.getElementById('gh-panel');
+  const list = document.getElementById('gh-list');
+  let loaded = false;
+
+  function render(people) {
+    list.replaceChildren(...people.map(p => {
+      const row = document.createElement('a');
+      row.className = 'gh-person';
+      row.href = p.html_url;
+      row.target = '_blank';
+      row.rel = 'noopener';
+
+      const img = document.createElement('img');
+      img.src = p.avatar_url;
+      img.alt = '';
+
+      const name = document.createElement('span');
+      name.textContent = p.login;
+
+      row.append(img, name);
+      if (p.contributions) {
+        const count = document.createElement('small');
+        count.textContent = `${p.contributions} commit${p.contributions === 1 ? '' : 's'}`;
+        row.append(count);
+      }
+      return row;
+    }));
+  }
+
+  async function load() {
+    if (loaded) return;
+    loaded = true;
+    try {
+      // Cached per tab, because GitHub limits requests without a login.
+      let people = null;
+      try { people = JSON.parse(sessionStorage.getItem(CACHE_KEY)); } catch {}
+
+      if (!people) {
+        const res = await fetch(`https://api.github.com/repos/${REPO}/contributors?per_page=100`);
+        if (!res.ok) throw new Error(res.status);
+        people = (await res.json()).filter(p => p.type !== 'Bot');
+        try { sessionStorage.setItem(CACHE_KEY, JSON.stringify(people)); } catch {}
+      }
+      render(people);
+    } catch {
+      loaded = false; // try again next time the panel opens
+      render(OWNER);
+      const note = document.createElement('div');
+      note.className = 'gh-note';
+      note.textContent = "Couldn't load the full list. See it on GitHub below.";
+      list.append(note);
+    }
+  }
+
+  function setOpen(open) {
+    panel.hidden = !open;
+    button.setAttribute('aria-expanded', open);
+    if (open) load();
+  }
+
+  button.addEventListener('click', () => setOpen(panel.hidden));
+  document.addEventListener('click', e => {
+    if (!e.target.closest('.gh-wrap')) setOpen(false);
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') setOpen(false);
+  });
+})();
 
     trendChart.data.labels = dates.map(d => `${d.slice(4, 6)}/${d.slice(6, 8)}`);
     trendChart.data.datasets[0].data = temps;
